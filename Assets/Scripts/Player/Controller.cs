@@ -1,260 +1,259 @@
 ﻿using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-/// <summary>
-/// This class controls player movement
-/// </summary>
 public class Controller : MonoBehaviour
 {
-    [Header("GameObject/Component References")]
-    [Tooltip("The Rigidbody2D component to use in \"Astroids Mode\".")]
-    public Rigidbody2D myRigidbody = null;
-
-    [Header("Movement Variables")]
-    [Tooltip("The speed at which the player will move.")]
-    public float moveSpeed = 10.0f;
-    [Tooltip("The speed at which the player rotates in asteroids movement mode")]
-    public float rotationSpeed = 60f;
-
-    [Header("Input Actions & Controls")]
-    [Tooltip("The input action(s) that map to player movement")]
+    [Header("Movement")]
+    public Rigidbody2D rb;
+    public float moveSpeed = 7f;
     public InputAction moveAction;
-    [Tooltip("The input action(s) that map to where the controller looks")]
-    public InputAction lookAction;
 
-    /// <summary>
-    /// Enum which stores different aiming modes
-    /// </summary>
-    public enum AimModes { AimTowardsMouse, AimForwards };
+    [Header("Dash Settings")]
+    public InputAction dashAction;       // ตั้งปุ่มเป็น Left Shift ใน Inspector
+    public float dashSpeed = 18f;        // ความเร็วตอนพุ่ง
+    public float dashDuration = 0.18f;   // ระยะเวลาที่พุ่ง (วินาที)
+    public float dashCooldown = 0.8f;    // คูลดาวน์ก่อนพุ่งได้อีกครั้ง
+    public bool isInvincible = false;    // เอาไว้ให้สคริปต์ศัตรู/กระสุนเช็คตอนชน
+    public TrailRenderer dashTrail;      // ลาก TrailRenderer ของตัวละครมาใส่ตรงนี้
 
-    [Tooltip("The aim mode in use by this player:\n" +
-        "Aim Towards Mouse: Player rotates to face the mouse\n" +
-        "Aim Forwards: Player aims the direction they face (doesn't face towards the mouse)")]
-    public AimModes aimMode = AimModes.AimTowardsMouse;
+    [Header("Soul Knight Aiming")]
+    public SpriteRenderer bodySprite;     // ลากรูปตัวละครมาใส่
+    public Transform weaponPivot;         // ลากจุดหมุนอาวุธมาใส่
+    public SpriteRenderer weaponSprite;   // ลากรูปอาวุธมาใส่
+    public float autoAimRange = 3.5f;     // ปรับระยะให้เหมาะกับสายตีใกล้
+    public LayerMask enemyLayer;          // เลือก Layer ของศัตรู
 
-    /// <summary>
-    /// Enum to handle different movement modes for the player
-    /// </summary>
-    public enum MovementModes { MoveHorizontally, MoveVertically, FreeRoam, Astroids };
+    [Header("Melee Attack")]
+    public Transform attackPoint;         // จุดโจมตีด้านหน้าอาวุธ (ลูกของ WeaponPivot)
+    public float attackRange = 1.2f;      // รัศมีวงฟัน
+    public int attackDamage = 10;         // ดาเมจ
+    public float attackCooldown = 0.35f;  // คูลดาวน์การฟัน
+    public InputAction attackAction;      // ปุ่มโจมตี (เช่น Mouse Left Button หรือ J)
+    public GameObject slashEffectPrefab;  // ลาก Prefab เอฟเฟกต์ฟันมาใส่ตรงนี้
+    public float slashOffset = 0.8f;      // ปรับระยะดันเอฟเฟกต์ออกไปข้างหน้า
+    public float effectDestroyTime = 0.3f; // เวลาที่จะลบเอฟเฟกต์ทิ้ง
 
-    [Tooltip("The movmeent mode used by this controller:\n" +
-        "Move Horizontally: Player can only move left/right\n" +
-        "Move Vertically: Player can only move up/down\n" +
-        "FreeRoam: Player can move in any direction and can aim\n" +
-        "Astroids: Player moves forward/back in the direction they are facing and rotates with horizontal input")]
-    public MovementModes movementMode = MovementModes.FreeRoam;
+    private Vector2 moveInput;
+    private Vector2 facingDirection = Vector2.right;
+    private float nextAttackTime = 0f;
 
+    // ตัวแปรคุม Dash
+    private bool isDashing = false;
+    private float nextDashTime = 0f;
+    private Vector2 dashDirection;
 
-    // Whether the player can aim with the mouse or not
-    private bool canAimWithMouse
+    private void Awake()
     {
-        get
-        {
-            return aimMode == AimModes.AimTowardsMouse;
-        }
+        if (rb == null)
+            rb = GetComponent<Rigidbody2D>();
+
+        // ปิดเส้น Trail ไว้ก่อนตอนเริ่มเกม (เผื่อลืมปิดใน Inspector)
+        if (dashTrail != null)
+            dashTrail.emitting = false;
     }
 
-    // Whether the player's X coordinate is locked (Also assign in rigidbody)
-    private bool lockXCoordinate
-    {
-        get
-        {
-            return movementMode == MovementModes.MoveVertically;
-        }
-    }
-    // Whether the player's Y coordinate is locked (Also assign in rigidbody)
-    public bool lockYCoordinate
-    {
-        get
-        {
-            return movementMode == MovementModes.MoveHorizontally;
-        }
-    }
-
-    /// <summary>
-    /// Standard Unity function called whenever the attached gameobject is enabled
-    /// </summary>
-    void OnEnable()
+    private void OnEnable()
     {
         moveAction.Enable();
-        lookAction.Enable();
+        attackAction.Enable();
+        dashAction.Enable();
     }
 
-    /// <summary>
-    /// Standard Unity function called whenever the attached gameobject is disabled
-    /// </summary>
-    void OnDisable()
+    private void OnDisable()
     {
         moveAction.Disable();
-        lookAction.Disable();
+        attackAction.Disable();
+        dashAction.Disable();
     }
 
-    /// <summary>
-    /// Description:
-    /// Standard Unity function called once when the script starts before Update
-    /// Inputs: 
-    /// none
-    /// Returns: 
-    /// void (no return)
-    /// </summary>
-    private void Start()
+    private void Update()
     {
-        if (moveAction.bindings.Count == 0 || lookAction.bindings.Count == 0)
+        // 1. อ่านค่าการเดิน
+        moveInput = moveAction.ReadValue<Vector2>();
+
+        // 2. เช็คการกด Dash
+        if (dashAction.WasPressedThisFrame() && !isDashing && Time.time >= nextDashTime)
         {
-            Debug.LogWarning("An Input Action does not have a binding set! Make sure that each Input Action has a binding set or the controller will not work!");
+            StartCoroutine(Dash());
         }
-    }
 
-    /// <summary>
-    /// Description:
-    /// Standard Unity function called once per frame
-    /// Inputs: 
-    /// none
-    /// Returns: 
-    /// void (no return)
-    /// </summary>
-    void Update()
-    {
-        // Collect input and move the player accordingly
-        HandleInput();
-    }
+        // 3. หาเป้าหมายและหมุนอาวุธ
+        Transform nearestEnemy = FindNearestEnemy();
+        Vector2 aimDir;
 
-    /// <summary>
-    /// Description:
-    /// Handles input and moves the player accordingly
-    /// Inputs: 
-    /// none
-    /// Returns: 
-    /// void (no return)
-    /// </summary>
-    private void HandleInput()
-    {
-        // Find the position that the player should look at
-        Vector2 lookPosition = GetLookPosition();
-        // Get movement input from the inputManager
-        if (moveAction.bindings.Count == 0)
+        if (nearestEnemy != null)
         {
-            Debug.LogError("The Move Input Action does not have a binding set! It must have a binding set in order for movement to happen!");
-        }
-        Vector2 moveInput = moveAction.ReadValue<Vector2>();
-        float horizontalMovement = moveInput.x;
-        float verticalMovement = moveInput.y;
-        Vector3 movementVector = new Vector3(horizontalMovement, verticalMovement, 0);
-        // Move the player
-        MovePlayer(movementVector);
-        LookAtPoint(lookPosition);
-    }
-
-    /// <summary>
-    /// Description:
-    /// Updates the position the player is looking at
-    /// Inputs: 
-    /// none
-    /// Returns: 
-    /// Vector2
-    /// </summary>
-    /// <returns>Vector2: The position the player should look at</returns>
-    public Vector2 GetLookPosition()
-    {
-        Vector2 result = transform.up;
-        if (aimMode != AimModes.AimForwards)
-        {
-            if (lookAction.bindings.Count == 0)
-            {
-                Debug.LogError("The Look Input Action does not have a binding set! It must have a binding set in order for the player to look around!");
-            }
-            result = lookAction.ReadValue<Vector2>();
+            Vector3 pivotPos = weaponPivot != null ? weaponPivot.position : transform.position;
+            aimDir = (nearestEnemy.position - pivotPos).normalized;
         }
         else
         {
-            result = transform.up;
+            if (moveInput.sqrMagnitude > 0.01f)
+            {
+                facingDirection = moveInput.normalized;
+            }
+            aimDir = facingDirection;
         }
-        return result;
+
+        HandleAimAndFlip(aimDir);
+
+        // 4. เช็คการกดโจมตี
+        CheckMeleeInput();
     }
 
-    /// <summary>
-    /// Description:
-    /// Moves the player
-    /// Inputs: 
-    /// Vector3 movement
-    /// Returns: 
-    /// void (no return)
-    /// </summary>
-    /// <param name="movement">The direction to move the player</param>
-    private void MovePlayer(Vector3 movement)
+    private void FixedUpdate()
     {
-        // Set the player's posiiton accordingly
+        if (rb == null) return;
 
-        // Move according to astroids setting
-        if (movementMode == MovementModes.Astroids)
+        if (isDashing)
         {
-
-            // If no rigidbody is assigned, assign one
-            if (myRigidbody == null)
-            {
-                myRigidbody = GetComponent<Rigidbody2D>();
-            }
-
-            // Move the player using physics
-            Vector2 force = transform.up * movement.y * Time.deltaTime * moveSpeed;
-            Debug.Log(force);
-            myRigidbody.AddForce(force);
-
-            // Rotate the player around the z axis
-            Vector3 newRotationEulars = transform.rotation.eulerAngles;
-            float zAxisRotation = transform.rotation.eulerAngles.z;
-            float newZAxisRotation = zAxisRotation - rotationSpeed * movement.x * Time.deltaTime;
-            newRotationEulars = new Vector3(newRotationEulars.x, newRotationEulars.y, newZAxisRotation);
-            transform.rotation = Quaternion.Euler(newRotationEulars);
-
+            rb.linearVelocity = dashDirection * dashSpeed;
         }
-        // Move according to the other settings
         else
         {
-            // Don't move in the x if the settings stop us from doing so
-            if (lockXCoordinate)
-            {
-                movement.x = 0;
-            }
-            // Don't move in the y if the settings stop us from doing so
-            if (lockYCoordinate)
-            {
-                movement.y = 0;
-            }
-            // Move the player's transform
-            transform.position = transform.position + (movement * Time.deltaTime * moveSpeed);
+            rb.linearVelocity = moveInput.normalized * moveSpeed;
         }
     }
 
-    /// <summary>
-    /// Description: 
-    /// Rotates the player to look at a point
-    /// Inputs: 
-    /// Vector3 point
-    /// Returns: 
-    /// void (no return)
-    /// </summary>
-    /// <param name="point">The screen space position to look at</param>
-    private void LookAtPoint(Vector3 point)
+    private IEnumerator Dash()
     {
-        if (Time.timeScale > 0)
-        {
-            // Rotate the player to look at the mouse.
-            Vector2 lookDirection = Camera.main.ScreenToWorldPoint(point) - transform.position;
+        isDashing = true;
+        isInvincible = true;
 
-            if (canAimWithMouse)
+        dashDirection = moveInput.sqrMagnitude > 0.01f ? moveInput.normalized : facingDirection;
+
+        // เปิดเส้น Trail ตอนเริ่มพุ่ง
+        if (dashTrail != null)
+        {
+            dashTrail.Clear();        // ล้างเส้นเก่าทิ้งกันเส้นกระโดด
+            dashTrail.emitting = true;
+        }
+
+        if (bodySprite != null)
+        {
+            Color c = bodySprite.color;
+            c.a = 0.5f;
+            bodySprite.color = c;
+        }
+
+        yield return new WaitForSeconds(dashDuration);
+
+        // ปิดเส้น Trail ตอนพุ่งจบ
+        if (dashTrail != null)
+        {
+            dashTrail.emitting = false;
+        }
+
+        if (bodySprite != null)
+        {
+            Color c = bodySprite.color;
+            c.a = 1f;
+            bodySprite.color = c;
+        }
+
+        isDashing = false;
+        isInvincible = false;
+        nextDashTime = Time.time + dashCooldown;
+    }
+
+    private Transform FindNearestEnemy()
+    {
+        Collider2D[] hits = Physics2D.OverlapCircleAll(transform.position, autoAimRange, enemyLayer);
+        Transform closest = null;
+        float minDistance = Mathf.Infinity;
+
+        foreach (Collider2D hit in hits)
+        {
+            float dist = Vector2.Distance(transform.position, hit.transform.position);
+            if (dist < minDistance)
             {
-                transform.up = lookDirection;
+                minDistance = dist;
+                closest = hit.transform;
             }
-            else
+        }
+        return closest;
+    }
+
+    private void HandleAimAndFlip(Vector2 dir)
+    {
+        bool isLookingLeft = dir.x < 0;
+
+        if (weaponPivot != null)
+        {
+            float angle = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+            weaponPivot.rotation = Quaternion.Euler(0, 0, angle);
+
+            Vector3 pivotLocalPos = weaponPivot.localPosition;
+            pivotLocalPos.x = isLookingLeft ? -Mathf.Abs(pivotLocalPos.x) : Mathf.Abs(pivotLocalPos.x);
+            weaponPivot.localPosition = pivotLocalPos;
+        }
+
+        if (bodySprite != null)
+            bodySprite.flipX = isLookingLeft;
+
+        if (weaponSprite != null)
+            weaponSprite.flipY = isLookingLeft;
+    }
+
+    private void CheckMeleeInput()
+    {
+        if (Time.time >= nextAttackTime && attackAction.WasPressedThisFrame())
+        {
+            MeleeAttack();
+            nextAttackTime = Time.time + attackCooldown;
+        }
+    }
+
+    private void MeleeAttack()
+    {
+        if (attackPoint == null) return;
+
+        if (slashEffectPrefab != null)
+        {
+            Quaternion spawnRot = weaponPivot != null ? weaponPivot.rotation : Quaternion.identity;
+            Vector3 forwardDir = weaponPivot != null ? weaponPivot.right : Vector3.right;
+            Vector3 spawnPos = attackPoint.position + (forwardDir * slashOffset);
+
+            GameObject slash = Instantiate(slashEffectPrefab, spawnPos, spawnRot, transform);
+
+            if (weaponSprite != null && weaponSprite.flipY)
             {
-                if (myRigidbody != null)
-                {
-                    myRigidbody.freezeRotation = true;
-                }
+                Vector3 scale = slash.transform.localScale;
+                scale.y *= -1;
+                slash.transform.localScale = scale;
             }
+
+            Destroy(slash, effectDestroyTime);
+        }
+
+        Collider2D[] hitEnemies = Physics2D.OverlapCircleAll(attackPoint.position, attackRange);
+
+        foreach (Collider2D enemy in hitEnemies)
+        {
+            if (attackPoint == null)
+            {
+                Debug.LogWarning("ลืมใส่ AttackPoint!");
+                return;
+            }
+            Debug.Log("ฟันโดน: " + enemy.name);
+            EnemyHealth enemyHealth = enemy.GetComponent<EnemyHealth>();
+            if (enemyHealth != null)
+            {
+                enemyHealth.TakeDamage(attackDamage, transform.position);
+            }
+        }
+    }
+
+    private void OnDrawGizmosSelected()
+    {
+        Gizmos.color = Color.yellow;
+        Gizmos.DrawWireSphere(transform.position, autoAimRange);
+
+        if (attackPoint != null)
+        {
+            Gizmos.color = Color.red;
+            Gizmos.DrawWireSphere(attackPoint.position, attackRange);
         }
     }
 }

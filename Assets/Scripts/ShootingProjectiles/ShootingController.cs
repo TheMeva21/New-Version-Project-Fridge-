@@ -1,165 +1,128 @@
-﻿using System.Collections;
-using System.Collections.Generic;
-using System.Security.Cryptography.X509Certificates;
-using UnityEngine;
+﻿using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// A class which controlls player aiming and shooting
+/// ShootingController ฉบับป้องกัน MemLeak และล็อกคูลดาวน์ไม่ให้ยิงรัวเกินไป
 /// </summary>
 public class ShootingController : MonoBehaviour
 {
     [Header("GameObject/Component References")]
-    [Tooltip("The projectile to be fired.")]
     public GameObject projectilePrefab = null;
-    [Tooltip("The transform in the heirarchy which holds projectiles if any")]
     public Transform projectileHolder = null;
 
     [Header("Input Settings, Actions, & Controls")]
-    [Tooltip("Whether this shooting controller is controled by the player")]
     public bool isPlayerControlled = false;
     public InputAction fireAction;
 
     [Header("Firing Settings")]
-    [Tooltip("The minimum time between projectiles being fired.")]
-    public float fireRate = 0.05f;
-
-    [Tooltip("The maximum diference between the direction the" +
-        " shooting controller is facing and the direction projectiles are launched.")]
+    [Tooltip("เวลาหน่วงระหว่างนัด (วินาที) - ล็อกขั้นต่ำไว้ที่ 0.5 วินาทีกันยิงรัว")]
+    public float fireRate = 1.5f;
     public float projectileSpread = 1.0f;
 
-    // The last time this component was fired
-    private float lastFired = Mathf.NegativeInfinity;
+    [Header("Anti-MemLeak Settings")]
+    [Tooltip("เวลาลบกระสุนทิ้งอัตโนมัติ (วินาที)")]
+    public float projectileLifeTime = 3.0f;
+    [Tooltip("จำกัดจำนวนกระสุนสูงสุดใน ProjectileHolder กันค้าง/MemLeak")]
+    public int maxActiveProjectiles = 10;
 
     [Header("Effects")]
-    [Tooltip("The effect to create when this fires")]
     public GameObject fireEffect;
+    public float fireEffectDestroyTime = 0.5f;
 
-    /// <summary>
-    /// Standard Unity function called whenever the attached gameobject is enabled
-    /// </summary>
-    void OnEnable()
+    private float nextFireTime = 0f;
+
+    private void OnEnable()
     {
         fireAction.Enable();
     }
 
-    /// <summary>
-    /// Standard Unity function called whenever the attached gameobject is disabled
-    /// </summary>
-    void OnDisable()
+    private void OnDisable()
     {
         fireAction.Disable();
     }
 
-    /// <summary>
-    /// Description:
-    /// Standard unity function that runs every frame
-    /// Inputs:
-    /// none
-    /// Returns:
-    /// void (no return)
-    /// </summary>
-    private void Update()
-    {
-        ProcessInput();
-    }
-
-    /// <summary>
-    /// Description:
-    /// Standard unity function that runs when the script starts
-    /// Inputs:
-    /// none
-    /// Returns:
-    /// void (no return)
-    /// </summary>
     private void Start()
     {
-        if (fireAction.bindings.Count == 0 && isPlayerControlled)
+        // บังคับรีเซ็ตคูลดาวน์ตอนเริ่มเกม (กันยิงทันทีเฟรมแรก)
+        nextFireTime = Time.time + Mathf.Max(fireRate, 0.5f);
+
+        if (projectileHolder == null)
         {
-            Debug.LogWarning("The Fire Input Action does not have a binding set but is set to be player controlled! Make sure that it has a binding or the shooting controller will not shoot!");
+            GameObject holder = GameObject.Find("ProjectileHolder");
+            if (holder != null)
+            {
+                projectileHolder = holder.transform;
+            }
+            else
+            {
+                // สร้างให้อัตโนมัติถ้ายังไม่มี จะได้นับจำนวนกระสุนกัน MemLeak ได้
+                GameObject newHolder = new GameObject("ProjectileHolder");
+                projectileHolder = newHolder.transform;
+            }
         }
     }
 
-
-    /// <summary>
-    /// Description:
-    /// Reads input from the input manager
-    /// Inputs:
-    /// None
-    /// Returns:
-    /// void (no return)
-    /// </summary>
-    void ProcessInput()
+    private void Update()
     {
         if (isPlayerControlled)
         {
-            if (fireAction.bindings.Count == 0)
-            {
-                Debug.LogError("The Fire Input Action does not have a binding set! It must have a binding set in order to fire!");
-            }
-            if (fireAction.ReadValue<float>() >= 1)
+            if (fireAction.ReadValue<float>() >= 1f)
             {
                 Fire();
             }
-        }   
+        }
     }
 
-    /// <summary>
-    /// Description:
-    /// Fires a projectile if possible
-    /// Inputs: 
-    /// none
-    /// Returns: 
-    /// void (no return)
-    /// </summary>
     public void Fire()
     {
-        // If the cooldown is over fire a projectile
-        if ((Time.timeSinceLevelLoad - lastFired) > fireRate)
+        // 1. เช็คคูลดาวน์ด้วย Time.time (ล็อกขั้นต่ำ 0.5 วิ กันเผลอตั้ง 0 ใน Inspector)
+        float safeCooldown = Mathf.Max(fireRate, 0.5f);
+        if (Time.time < nextFireTime) return;
+
+        // 2. เช็คจำนวนกระสุนในฉาก ถ้าเกิน maxActiveProjectiles จะไม่เสกเพิ่ม
+        if (projectileHolder != null && projectileHolder.childCount >= maxActiveProjectiles)
         {
-            // Launches a projectile
-            SpawnProjectile();
-
-            if (fireEffect != null)
-            {
-                Instantiate(fireEffect, transform.position, transform.rotation, null);
-            }
-
-            // Restart the cooldown
-            lastFired = Time.timeSinceLevelLoad;
+            return;
         }
+
+        // 3. เสกกระสุนและเอฟเฟกต์
+        SpawnProjectile();
+
+        if (fireEffect != null)
+        {
+            GameObject fx = Instantiate(fireEffect, transform.position, transform.rotation, null);
+            Destroy(fx, fireEffectDestroyTime);
+        }
+
+        // 4. ตั้งเวลานัดถัดไป
+        nextFireTime = Time.time + safeCooldown;
     }
 
-    /// <summary>
-    /// Description:
-    /// Spawns a projectile and sets it up
-    /// Inputs: 
-    /// none
-    /// Returns: 
-    /// void (no return)
-    /// </summary>
     public void SpawnProjectile()
     {
-        // Check that the prefab is valid
-        if (projectilePrefab != null)
+        if (projectilePrefab == null) return;
+
+        // ป้องกันกรณีเผลอลากตัว Enemy เองมาใส่ในช่อง Projectile Prefab (จะทำให้เสกตัวเองซ้อนกันไม่รู้จบ!)
+        if (projectilePrefab == gameObject)
         {
-            // Create the projectile
-            GameObject projectileGameObject = Instantiate(projectilePrefab, transform.position, transform.rotation, null);
-
-            // Account for spread
-            Vector3 rotationEulerAngles = projectileGameObject.transform.rotation.eulerAngles;
-            rotationEulerAngles.z += Random.Range(-projectileSpread, projectileSpread);
-            projectileGameObject.transform.rotation = Quaternion.Euler(rotationEulerAngles);
-
-            // Keep the heirarchy organized
-            if (projectileHolder == null && GameObject.Find("ProjectileHolder") != null)
-            {
-                projectileHolder = GameObject.Find("ProjectileHolder").transform;
-            }
-            if (projectileHolder != null)
-            {
-                projectileGameObject.transform.SetParent(projectileHolder);
-            }
+            Debug.LogError("ห้ามใส่ตัว Enemy เองในช่อง Projectile Prefab! จะเกิด MemLeak ทันที");
+            return;
         }
+
+        GameObject projectileGameObject = Instantiate(projectilePrefab, transform.position, transform.rotation, null);
+
+        // สุ่มการกระจาย
+        Vector3 rotationEulerAngles = projectileGameObject.transform.rotation.eulerAngles;
+        rotationEulerAngles.z += Random.Range(-projectileSpread, projectileSpread);
+        projectileGameObject.transform.rotation = Quaternion.Euler(rotationEulerAngles);
+
+        // ยัดใส่ ProjectileHolder เพื่อนับจำนวน
+        if (projectileHolder != null)
+        {
+            projectileGameObject.transform.SetParent(projectileHolder);
+        }
+
+        // ลบทิ้งอัตโนมัติเมื่อครบเวลา
+        Destroy(projectileGameObject, projectileLifeTime);
     }
 }
